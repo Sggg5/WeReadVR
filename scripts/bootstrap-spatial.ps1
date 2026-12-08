@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Configuring the PICO Spatial project..."
-pico-cli project configure --platform spatial --project $root --agent-tool codex --yes --format json
+pico-cli project configure --platform spatial --project $root --agent-tool current --yes --format json
 
 if ($LASTEXITCODE -ne 0) {
     Write-Warning "Project files were generated, but PICO CLI project configure did not complete. Review the error and run configure manually."
