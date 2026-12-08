@@ -1,71 +1,61 @@
 # WeRead VR
 
-A PICO Vibe Lab project: an immersive spatial reading room that connects to a user's authorized WeRead account and presents books in a 3D library.
+An Android Spatial reading-room prototype for PICO Vibe Lab.
 
-> **Current milestone: repository bootstrap.** This commit establishes the product scope and a reproducible PICO Spatial project-generation workflow. It is not yet a compiled APK; the PICO CLI scaffold and SDK build must be generated and verified in the developer environment before Vibe Lab submission.
+**Project:** WeRead VR · **Package:** `com.sggg5.wereadvr` · **Version:** 0.1.0
 
-## Product direction
+## Current implementation
 
-- Target: PICO Space Pro / PICO OS 6 (device compatibility must be verified against the current PICO Spatial SDK support matrix).
-- Vibe Lab stack: **Android Spatial**.
-- Scene: immersive library and reading desk.
-- Book presentation: grabbable 3D hardcover book with page-turn interaction.
-- Input: hand tracking / gaze where supported, plus dual controllers.
-- Content: WeRead official Skill Gateway for permitted metadata and account data; official WeRead web reader for user-authorized reading. No DRM circumvention, paywall bypass, or extraction of protected book content.
-- Fallback: user-owned/local EPUB, PDF and TXT files, subject to applicable rights.
+- Native Android Gradle project using PICO Spatial SDK (BOM 6.3.4).
+- PICO Spatial launch activity and application bootstrap.
+- Planar library window and immersive Stage reading-room scene.
+- First interactive bookshelf prototype with selectable sample books.
+- Internet permission reserved for future authorized WeRead account integration.
 
-## Repository layout (planned)
+The current book list is local demonstration data. WeRead account authorization, cloud shelf synchronization, official reader integration, 3D book assets, hand/controller grabbing and page-turn animation are not yet implemented.
 
-```text
-WeReadVR/
-├── README.md
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── MILESTONES.md
-│   └── VIBELAB_RELEASE.md
-├── scripts/
-│   └── bootstrap-spatial.ps1
-└── .gitignore
-```
+## Requirements
 
-After bootstrap, the PICO CLI-generated Android Spatial project will add the Gradle wrapper, Android application module, Kotlin sources, Spatial manifest metadata and SDK configuration.
+- JDK 17
+- Android SDK Platform 35
+- PICO Spatial SDK Maven access
+- PICO CLI (for project-specific development plugin configuration)
 
-## Prerequisites
+## Build
 
-1. Windows 10/11 or a supported development host.
-2. Git.
-3. PICO CLI installed and initialized for the China region.
-4. Android Studio / Android SDK as required by the installed PICO Spatial SDK release.
-
-Official references:
-- [PICO Vibe Lab publishing guide](https://developer.picoxr.com/zh/document/distribute/upload-to-vibelab/)
-- [PICO CLI](https://developer.picoxr.com/document/pico-cli/)
-- [PICO Spatial quick start](https://developer.picoxr.com/document/pico-cli/quickstart-spatial/)
-
-## Generate the native Spatial project
-
-From the repository root in PowerShell:
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\bootstrap-spatial.ps1
-```
-
-The script runs the official PICO CLI project generator with the **stage** template and package name `com.sggg5.wereadvr`. Review the generated files, then build:
+Windows:
 
 ```powershell
 .\gradlew.bat assembleDebug
 ```
 
-The expected debug APK is normally under `app\build\outputs\apk\debug\`. Actual output path depends on the generated project configuration.
+macOS / Linux:
 
-## Security
+```bash
+chmod +x ./gradlew
+./gradlew assembleDebug
+```
 
-- Never commit WeRead API keys, cookies, refresh tokens, signing keys, or personal reading data.
-- Use official authorization and the minimum permissions needed.
-- Do not place API credentials in the APK or public repository.
-- Public repository issues and logs must not contain account secrets.
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Status
+## PICO CLI
 
-See [Architecture](docs/ARCHITECTURE.md), [Milestones](docs/MILESTONES.md), and [Vibe Lab release checklist](docs/VIBELAB_RELEASE.md).
+PICO CLI project configuration installs the Spatial development plugin and agent guidance; it does not generate application source code. After completing PICO CLI user-level setup, run:
+
+```powershell
+.\scripts\configure-pico-cli.ps1
+```
+
+Official PICO CLI workflow and commands:
+- [PICO CLI command reference](https://developer.picoxr.com/zh/document/pico-cli/command-reference/)
+- [Create the first PICO Spatial SDK app](https://developer.picoxr.com/document/pico-cli/quickstart-spatial/)
+
+## Next milestones
+
+1. Verify Gradle build and launch on PICO Emulator / supported hardware.
+2. Replace sample tiles with 3D book models and spatial grab interactions.
+3. Integrate WeRead only through official, authorized interfaces and preserve its access controls.
+4. Add local EPUB/PDF/TXT reading.
+5. Prepare Vibe Lab media and submission metadata after device validation.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MILESTONES.md](docs/MILESTONES.md), and [docs/VIBELAB_RELEASE.md](docs/VIBELAB_RELEASE.md).
