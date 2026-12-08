@@ -7,19 +7,10 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
-import com.pico.spatial.ui.foundation.gesture.TargetEntity
-import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -31,36 +22,16 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
-import com.pico.spatial.ui.foundation.content.SpatialView
 
-@Composable
-internal fun SpatialBook(
-    title: String,
-    pages: List<String>,
-    page: Int,
-    font: Int,
-    direction: Int,
-    fraction: Float,
-    modifier: Modifier,
-    onTurn: (Int) -> Unit,
-) {
-    val book = remember { BookMesh() }
-    val context = LocalContext.current
-    val turn = rememberUpdatedState(onTurn)
-    DisposableEffect(book) { onDispose { book.close() } }
-    SpatialView(
-        modifier = modifier.pointerInput(book) {
-            detectSpatialTapGesture(context, TargetEntity.any(book::isPage)) { tap ->
-                tap.targetEntity?.let { turn.value(book.directionFor(it)) }
-            }
-        },
-        update = { _, _ -> book.show(title, pages, page, font, direction, fraction) },
-        initial = { content, _ -> content.addEntity(book.root) },
-    )
-}
-
-private class BookMesh {
-    val root = Entity()
+internal class BookMesh {
+    val root = Entity().apply {
+        components.set(TransformComponent().apply {
+            setPosition(Vector3(0.365f, -0.038f, 0.10f))
+            setScaleVector(Vector3(0.69f, 0.69f, 0.69f))
+            setQuaternion(Quat(Vector3(1f, 0f, 0f), -0.55f))
+        })
+        enabled = false
+    }
     private val resources = mutableListOf<Resource>()
     private val dynamic = mutableListOf<Resource>()
     private var spread: Entity? = null

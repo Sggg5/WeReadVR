@@ -3,10 +3,6 @@ package com.sggg5.wereadvr
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.input.key.*
-import androidx.compose.foundation.focusable
 import com.sggg5.wereadvr.platform.importedBook
 import com.sggg5.wereadvr.platform.ReadingActivity
 import androidx.compose.foundation.background
@@ -18,13 +14,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.foundation.dsl.*
-import com.pico.spatial.ui.platform.containers.openStage
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import com.pico.spatial.core.ecs.AttachmentPanelComponent
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
+import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
+import com.pico.spatial.ui.platform.LengthUnit
+import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
+import com.pico.spatial.ui.platform.containers.WindowContainerScope
 import kotlinx.coroutines.launch
 
 private val ink = Color(0xFF34271F)
@@ -51,17 +59,16 @@ data class GatewayProgress(val bookId: String, val book: GatewayProgressBook, va
 
 
 fun mainApp(scope: SpatialAppScope) = with(scope) {
-    DefaultWindowContainer { PicoTheme { Reader(spatial = false) } }
-    Stage(id = "reading-room", immersion = Immersion(default = 65, min = 0, max = 100)) {
-        PicoTheme { Reader(spatial = true) }
-    }
+    DefaultWindowContainer { PicoTheme { DesktopLibrary() } }
 }
 
 @Composable
-private fun Reader(spatial: Boolean) {
+private fun WindowContainerScope.DesktopLibrary() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reader", 0) }
     val scope = rememberCoroutineScope()
+    val converter = LocalPhysicalLengthConverter.current
+    val density = LocalDensity.current
     val imported by importedBook.collectAsState()
     var selected by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(imported) { if (imported != null) selected = true }
@@ -74,16 +81,26 @@ private fun Reader(spatial: Boolean) {
     }
     var font by remember { mutableIntStateOf(prefs.getInt("font", 21).coerceIn(17, 29)) }
     val turn = remember { Animatable(0f) }
+    val fraction = turn.value
     var direction by remember { mutableIntStateOf(0) }
+    val scene = remember { LibraryGeometry() }
+    val book = remember { BookMesh() }
+
+    DisposableEffect(scene, book) {
+        onDispose {
+            book.close()
+            scene.close()
+        }
+    }
+
+    fun changeFont(delta: Int) {
+        font = (font + delta).coerceIn(17, 29)
+        prefs.edit().putInt("font", font).apply()
+    }
 
     fun move(delta: Int) {
         val target = page + delta * 2
         if (direction != 0 || target !in bookPages.indices) return
-        if (!spatial) {
-            page = target
-            prefs.edit().putInt(progressKey, target).apply()
-            return
-        }
         direction = delta
         scope.launch {
             try {
@@ -91,66 +108,91 @@ private fun Reader(spatial: Boolean) {
                 page = target
                 prefs.edit().putInt(progressKey, target).apply()
             } finally {
-                direction = 0
                 turn.snapTo(0f)
+                direction = 0
             }
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().background(paper).padding(24.dp)
-            .onPreviewKeyEvent {
-                if (selected == null || it.type != KeyEventType.KeyUp) false
-                else when (it.key) {
-                    Key.DirectionLeft, Key.PageUp -> { move(-1); true }
-                    Key.DirectionRight, Key.PageDown -> { move(1); true }
-                    else -> false
-                }
-            }.focusable(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(if (selected == null) "灯下书房" else title, color = ink, fontSize = 28.sp, maxLines = 1)
-        if (selected == null) {
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (spatial) LibraryScene(Modifier.weight(1f).fillMaxHeight(), hasLocal = imported != null, onBook = { selected = it })
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!spatial) Action("进入空间书房") { scope.launch { context.openStage("reading-room") } }
-                    Action("林间来信 · 原创短篇") { selected = false }
-                    imported?.let { Action("继续阅读 · ${it.title}") { selected = true } }
-                    Action("打开本地 TXT / EPUB") { launchReadingActivity(context, "local") }
-                    Action("微信读书官方网页 · 三体全集") { launchReadingActivity(context, "web") }
+    val openShelfBook = rememberUpdatedState<(Entity) -> Unit> { entity ->
+        scene.resetBook(entity)
+        if (direction == 0) {
+            selected = imported != null && scene.isLocalBook(entity)
+        }
+    }
+    val turnPage = rememberUpdatedState<(Int) -> Unit> { if (selected != null) move(it) }
+    fun dp(metres: Float) = converter.lengthToDp(metres, LengthUnit.Meters)
+
+    SpatialView(
+        modifier = Modifier.windowConstraints(width = dp(1.50f), height = dp(1.02f), depth = dp(0.84f))
+            .fillMaxSize()
+            .pointerInput(scene, book) {
+                detectSpatialTapGesture(context, TargetEntity.any { scene.isBook(it) || book.isPage(it) }) { tap ->
+                    val target = tap.targetEntity ?: return@detectSpatialTapGesture
+                    if (book.isPage(target)) turnPage.value(book.directionFor(target))
+                    else openShelfBook.value(target)
                 }
             }
-        } else {
-            Text("${page + 1}–${minOf(page + 2, bookPages.size)} / ${bookPages.size}", color = wood, fontSize = 16.sp)
-            if (spatial) {
-                SpatialBook(
-                    title, bookPages, page, font, direction, turn.value,
-                    Modifier.weight(1f).fillMaxWidth(), onTurn = ::move,
-                )
-            } else {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    repeat(2) { offset ->
-                        key(page + offset) {
-                            Column(
-                                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFFFFAEE)).verticalScroll(rememberScrollState()).padding(20.dp)
-                            ) {
-                                Text(bookPages.getOrNull(page + offset).orEmpty(), color = ink, fontSize = font.sp)
-                            }
+            .pointerInput(scene, density, converter) {
+                var held: Entity? = null
+                detectSpatialDragGesture(
+                    context,
+                    targetedToEntity = TargetEntity.any(scene::isBook),
+                    onDragEnd = {
+                        held?.let {
+                            if (scene.isOverDesk(it)) openShelfBook.value(it) else scene.resetBook(it)
                         }
+                        held = null
+                    },
+                    onDragCancel = {
+                        held?.let(scene::resetBook)
+                        held = null
+                    },
+                ) { drag ->
+                    val target = drag.targetEntity ?: return@detectSpatialDragGesture
+                    held = target
+                    fun metres(px: Float) = with(density) { converter.dpToLength(px.toDp(), LengthUnit.Meters) }
+                    val delta = drag.dragAmount
+                    scene.dragBook(target, Vector3(metres(delta.x), metres(-delta.y), metres(delta.z)))
+                }
+            },
+        initial = { content, _ ->
+            content.addEntity(scene.root)
+            content.addEntity(book.root)
+        },
+        update = { content, attachments ->
+            val reading = selected != null
+            if (reading) book.show(title, bookPages, page, font, direction, fraction)
+            book.root.enabled = reading
+            attachments.entity("library-controls")?.let { panel ->
+                panel.components[TransformComponent::class.java]?.setPosition(Vector3(0.02f, -0.39f, 0.35f))
+                if (panel !in content.entities) content.addEntity(panel)
+            }
+        },
+        attachments = {
+            AttachmentPanel("library-controls", alignment = AttachmentPanelComponent.Alignment.CENTER) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(18.dp)).background(paper).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    if (selected == null) {
+                        Action("林间来信") { selected = false }
+                        imported?.let { Action("上一本本地书") { selected = true } }
+                        Action("导入 TXT / EPUB") { launchReadingActivity(context, "local") }
+                        Action("微信读书网页") { launchReadingActivity(context, "web") }
+                    } else {
+                        Action("收起书本") { if (direction == 0) selected = null }
+                        if (page > 0) Action("‹") { move(-1) }
+                        Text("${page + 1}–${minOf(page + 2, bookPages.size)} / ${bookPages.size}", color = ink, fontSize = 14.sp)
+                        if (page + 2 < bookPages.size) Action("›") { move(1) }
+                        Action("A−") { changeFont(-1) }
+                        Action("A+") { changeFont(1) }
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("书架") { if (direction == 0) selected = null }
-                if (page > 0) Action("上一页") { move(-1) }
-                if (page + 2 < bookPages.size) Action("下一页") { move(1) }
-                Action("A−") { font = (font - 1).coerceAtLeast(17); prefs.edit().putInt("font", font).apply() }
-                Action("A+") { font = (font + 1).coerceAtMost(29); prefs.edit().putInt("font", font).apply() }
-            }
-        }
-    }
+        },
+    )
 }
 
 private fun launchReadingActivity(context: android.content.Context, mode: String) {

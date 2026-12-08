@@ -1,29 +1,9 @@
 package com.sggg5.wereadvr
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
-import com.pico.spatial.core.ecs.simulation.CollisionCastHitMode
-import com.pico.spatial.core.ecs.simulation.CollisionGroup
-import com.pico.spatial.tracking.controller.ControllerActionData
-import com.pico.spatial.tracking.controller.ControllerTrackingProvider
-import com.pico.spatial.ui.foundation.gesture.TargetEntity
-import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
-import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
-import com.pico.spatial.ui.platform.LengthUnit
-import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
@@ -31,101 +11,21 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector3
-import com.pico.spatial.ui.foundation.content.SpatialView
 
-/** A small procedural 3D scene; all dimensions are in metres. */
-@Composable
-internal fun LibraryScene(modifier: Modifier, hasLocal: Boolean, onBook: (Boolean) -> Unit) {
-    val scene = remember { LibraryGeometry() }
-    val latestOpen = rememberUpdatedState(onBook)
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val converter = LocalPhysicalLengthConverter.current
-    val provider = remember { ControllerTrackingProvider() }
-    val actions = remember { MutableStateFlow<ControllerActionData?>(null) }
-    DisposableEffect(scene, provider) {
-        val listener = ControllerTrackingProvider.ControllerActionListener { actions.value = it }
-        provider.addControllerActionListener(listener)
-        provider.start()
-        onDispose {
-            provider.removeControllerActionListener(listener)
-            provider.stop()
-            scene.close()
-        }
-    }
-    LaunchedEffect(scene, hasLocal) {
-        var hand = -1
-        var book: Entity? = null
-        var previous = listOf(false, false)
-        combine(provider.dataFlow, actions) { pose, state -> pose to state }.collect { (pose, state) ->
-            if (state == null) return@collect
-            val pressed = listOf(state.left.gripPressed, state.right.gripPressed)
-            val poses = listOf(pose.left, pose.right)
-            if (hand == -1) {
-                for (index in pressed.indices) {
-                    val controller = poses[index] ?: continue
-                    if (!pressed[index] || previous[index]) continue
-                    val origin = scene.root.convertPositionFrom(controller.position, null)
-                    val rotation = scene.root.convertRotationFrom(controller.rotation, null)
-                    val hit = scene.hitBook(origin, rotation.rotateVector(Vector3.BACK))
-                    if (hit != null) {
-                        hand = index
-                        book = hit
-                        break
-                    }
-                }
-            }
-            previous = pressed
-            if (hand == -1) return@collect
-            val holding = book ?: return@collect
-            val controller = poses[hand]
-            if (!pressed[hand]) {
-                hand = -1
-                book = null
-                latestOpen.value(hasLocal && scene.isLocalBook(holding))
-            } else if (controller != null) {
-                val origin = scene.root.convertPositionFrom(controller.position, null)
-                val rotation = scene.root.convertRotationFrom(controller.rotation, null)
-                scene.moveBook(holding, origin + rotation.rotateVector(Vector3.BACK) * 0.28f)
-            }
-        }
-    }
-    SpatialView(
-        modifier = modifier
-            .pointerInput(scene, hasLocal) {
-                detectSpatialTapGesture(context, TargetEntity.any(scene::isBook)) { tap ->
-                    tap.targetEntity?.let { latestOpen.value(hasLocal && scene.isLocalBook(it)) }
-                }
-            }
-            .pointerInput(scene, hasLocal) {
-                var held: Entity? = null
-                detectSpatialDragGesture(
-                    context,
-                    targetedToEntity = TargetEntity.any(scene::isBook),
-                    onDragEnd = {
-                        held?.let { latestOpen.value(hasLocal && scene.isLocalBook(it)) }
-                        held = null
-                    },
-                    onDragCancel = { held?.let(scene::resetBook); held = null },
-                ) { drag ->
-                    val book = drag.targetEntity ?: return@detectSpatialDragGesture
-                    held = book
-                    fun metres(px: Float) = with(density) { converter.dpToLength(px.toDp(), LengthUnit.Meters) }
-                    val delta = drag.dragAmount
-                    scene.dragBook(book, Vector3(metres(delta.x), metres(-delta.y), metres(delta.z)))
-                }
-            },
-        initial = { content, _ -> content.addEntity(scene.root) },
-    )
-}
-
-private class LibraryGeometry {
+internal class LibraryGeometry {
     val root = Entity()
+    private val shelf = Entity().apply {
+        components.set(TransformComponent().apply {
+            setPosition(Vector3(-0.34f, 0.10f, -0.10f))
+            setScaleVector(Vector3(0.55f, 0.55f, 0.55f))
+        })
+        root.addChild(this)
+    }
     private val meshes = mutableListOf<MeshResource>()
     private val materials = mutableListOf<UnlitMaterial>()
 
     private val shapes = mutableListOf<ShapeResource>()
-    private val physics = PhysicsMaterialResource()
+    private val physics = PhysicsMaterialResource().also { it.toGlobal() }
     private val books = linkedMapOf<Entity, Pair<TransformComponent, Vector3>>()
 
     init {
@@ -146,35 +46,50 @@ private class LibraryGeometry {
             val book = box(size, home, colors[i % colors.size])
             box(Vector3(0.08f, 0.29f, 0.18f), Vector3(0f, 0.01f, 0.02f), gold, book)
             box(Vector3(0.085f, 0.008f, 0.005f), Vector3(0f, 0.095f, 0.108f), gold, book)
-            val shape = ShapeResource.createBox(size).also { shapes.add(it) }
+            val shape = ShapeResource.createBox(size).also { it.toGlobal(); shapes.add(it) }
             book.components.set(InteractableComponent())
             book.components.set(CollisionComponent(collisionShape = listOf(shape), physicsMaterial = physics))
             books[book] = checkNotNull(book.components.get<TransformComponent>()) to home
         }
-        box(Vector3(0.9f, 0.06f, 0.5f), Vector3(0f, -0.58f, 0.6f), wood)
-        box(Vector3(0.08f, 0.34f, 0.08f), Vector3(-0.35f, -0.78f, 0.6f), dark)
-        box(Vector3(0.08f, 0.34f, 0.08f), Vector3(0.35f, -0.78f, 0.6f), dark)
-        box(Vector3(0.05f, 0.35f, 0.05f), Vector3(0.32f, -0.38f, 0.6f), gold)
-        box(Vector3(0.18f, 0.10f, 0.18f), Vector3(0.32f, -0.18f, 0.6f), gold)
+        // Desk, its angled reading board, a lamp, and four legs remain visible while reading.
+        box(Vector3(0.64f, 0.044f, 0.53f), Vector3(0.365f, -0.225f, 0.062f), wood, root)
+        for (x in listOf(0.095f, 0.635f)) {
+            for (z in listOf(-0.15f, 0.27f)) {
+                box(Vector3(0.045f, 0.23f, 0.045f), Vector3(x, -0.36f, z), dark, root)
+            }
+        }
+        box(Vector3(0.52f, 0.09f, 0.065f), Vector3(0.365f, -0.165f, -0.10f), dark, root)
+        box(Vector3(0.075f, 0.017f, 0.075f), Vector3(0.627f, -0.195f, -0.11f), gold, root)
+        box(Vector3(0.018f, 0.29f, 0.018f), Vector3(0.627f, -0.052f, -0.11f), gold, root)
+        box(Vector3(0.105f, 0.047f, 0.09f), Vector3(0.60f, 0.096f, -0.11f), dark, root)
+        box(Vector3(0.09f, 0.011f, 0.077f), Vector3(0.60f, 0.068f, -0.11f),
+            Color4(1f, 0.84f, 0.53f, 1f), root)
     }
+
 
     fun isBook(entity: Entity) = entity in books
     fun isLocalBook(entity: Entity) = books.keys.indexOf(entity) % 2 == 1
-    fun moveBook(entity: Entity, position: Vector3) { books[entity]?.first?.setPosition(position) }
-    fun resetBook(entity: Entity) { books[entity]?.let { (transform, home) -> transform.setPosition(home) } }
-    fun dragBook(entity: Entity, delta: Vector3) {
-        books[entity]?.first?.let { it.setPosition(it.position + delta) }
+    fun resetBook(entity: Entity) {
+        books[entity]?.let { (transform, home) -> transform.setPosition(home) }
     }
 
-    fun hitBook(origin: Vector3, direction: Vector3): Entity? =
-        root.scene?.rayCast(
-            origin, direction, 6f, CollisionCastHitMode.NEAREST,
-            CollisionGroup(CollisionGroup.COLLISION_GROUP_DEFAULT), root,
-        )?.results?.firstOrNull()?.entity?.takeIf(::isBook)
+    fun isOverDesk(entity: Entity): Boolean {
+        val position = books[entity]?.first?.position ?: return false
+        // Convert the shelf-local position back to the shared volume.
+        val x = -0.34f + position.x * 0.55f
+        val y = 0.10f + position.y * 0.55f
+        val z = -0.10f + position.z * 0.55f
+        return x in 0.04f..0.69f && y in -0.25f..0.37f && z in -0.22f..0.36f
+    }
 
-    private fun box(size: Vector3, position: Vector3, color: Color4, parent: Entity = root): Entity {
-        val mesh = MeshResource.createBox(size, 0f).also { meshes.add(it) }
-        val material = UnlitMaterial.create().apply { setBaseColor(color) }.also { materials.add(it) }
+    fun dragBook(entity: Entity, delta: Vector3) {
+        books[entity]?.first?.let { it.setPosition(it.position + delta * (1f / 0.55f)) }
+    }
+
+
+    private fun box(size: Vector3, position: Vector3, color: Color4, parent: Entity = shelf): Entity {
+        val mesh = MeshResource.createBox(size, 0f).also { it.toGlobal(); meshes.add(it) }
+        val material = UnlitMaterial.create().apply { setBaseColor(color) }.also { it.toGlobal(); materials.add(it) }
         return Entity().apply {
             components.set(ModelComponent(mesh, material))
             components.set(TransformComponent().apply { setPosition(position) })
