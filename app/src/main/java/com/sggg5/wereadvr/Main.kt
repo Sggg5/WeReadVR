@@ -1,5 +1,7 @@
 package com.sggg5.wereadvr
 
+import android.content.Intent
+import com.sggg5.wereadvr.platform.ReadingActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -63,6 +65,8 @@ private fun Reader() {
         }
         if (!opened) {
             Action("进入空间书房") { scope.launch { context.openStage("reading-room") } }
+            Action("微信读书官方网页 · 三体全集") { context.startActivity(Intent(context, ReadingActivity::class.java).putExtra("mode", "web").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            Action("打开本地 TXT / EPUB") { context.startActivity(Intent(context, ReadingActivity::class.java).putExtra("mode", "local").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             Text("一本为这个空间写的短篇故事", color = wood, fontSize = 18.sp)
             Action("林间来信  ·  原创短篇\n继续阅读  ${page + 1} / ${pages.size}") { opened = true }
             Text("使用射线或手势选择书籍。阅读位置保存在本机。", color = wood, fontSize = 16.sp)
@@ -94,6 +98,7 @@ private fun Reader() {
 private fun Action(label: String, onClick: () -> Unit) {
     Text(label, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(wood).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontSize = 16.sp)
 }
+
 
 
 

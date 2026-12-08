@@ -9,6 +9,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.WeReadVR"
         android:usesCleartextTraffic="false">
+        <activity android:name=".platform.ReadingActivity" android:exported="false" />
         <activity
             android:name=".platform.LaunchActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboardHidden|navigation|keyboard"
@@ -27,3 +28,5 @@
         </activity>
     </application>
 </manifest>
+
+
