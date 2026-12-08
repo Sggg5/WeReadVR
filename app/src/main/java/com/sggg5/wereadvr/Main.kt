@@ -1,6 +1,13 @@
 package com.sggg5.wereadvr
 
 import android.content.Intent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.key.*
+import androidx.compose.foundation.focusable
+import com.sggg5.wereadvr.platform.importedBook
 import com.sggg5.wereadvr.platform.ReadingActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,51 +49,103 @@ data class GatewayChapter(val chapterUid: Long, val title: String)
 data class GatewayProgressBook(val chapterUid: Long?, val chapterOffset: Long?, val progress: Int, val updateTime: Long?)
 data class GatewayProgress(val bookId: String, val book: GatewayProgressBook, val timestamp: Long?)
 
+
 fun mainApp(scope: SpatialAppScope) = with(scope) {
-    DefaultWindowContainer { PicoTheme { Reader() } }
+    DefaultWindowContainer { PicoTheme { Reader(spatial = false) } }
     Stage(id = "reading-room", immersion = Immersion(default = 65, min = 0, max = 100)) {
-        PicoTheme { Row(Modifier.fillMaxSize()) { LibraryScene(Modifier.weight(1f).fillMaxHeight()); Box(Modifier.weight(1f)) { Reader() } } }
+        PicoTheme { Reader(spatial = true) }
     }
 }
 
 @Composable
-private fun Reader() {
+private fun Reader(spatial: Boolean) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("reader", 0) }
     val scope = rememberCoroutineScope()
-    var page by remember { mutableIntStateOf(prefs.getInt("page", 0).coerceIn(0, pages.size - 2)) }
+    val imported by importedBook.collectAsState()
+    var selected by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(imported) { if (imported != null) selected = true }
+    val local = imported.takeIf { selected == true }
+    val title = local?.title ?: "林间来信"
+    val bookPages = local?.pages ?: pages
+    val progressKey = local?.let { "spread:" + it.id } ?: "page"
+    var page by remember(progressKey) {
+        mutableIntStateOf(prefs.getInt(progressKey, 0).coerceIn(0, bookPages.lastIndex) / 2 * 2)
+    }
     var font by remember { mutableIntStateOf(prefs.getInt("font", 21).coerceIn(17, 29)) }
-    var opened by remember { mutableStateOf(false) }
-    fun move(value: Int) { page = value.coerceIn(0, pages.size - 2); prefs.edit().putInt("page", page).apply() }
-    Column(Modifier.fillMaxSize().background(paper).padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("灯下书房", color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text(if (opened) "林间来信 · ${page + 1} / ${pages.size}" else "本地书架", color = wood, fontSize = 17.sp)
+    val turn = remember { Animatable(0f) }
+    var direction by remember { mutableIntStateOf(0) }
+
+    fun move(delta: Int) {
+        val target = page + delta * 2
+        if (direction != 0 || target !in bookPages.indices) return
+        if (!spatial) {
+            page = target
+            prefs.edit().putInt(progressKey, target).apply()
+            return
         }
-        if (!opened) {
-            Action("进入空间书房") { scope.launch { context.openStage("reading-room") } }
-            Action("微信读书官方网页 · 三体全集") { context.startActivity(Intent(context, ReadingActivity::class.java).putExtra("mode", "web").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            Action("打开本地 TXT / EPUB") { context.startActivity(Intent(context, ReadingActivity::class.java).putExtra("mode", "local").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            Text("一本为这个空间写的短篇故事", color = wood, fontSize = 18.sp)
-            Action("林间来信  ·  原创短篇\n继续阅读  ${page + 1} / ${pages.size}") { opened = true }
-            Text("使用射线或手势选择书籍。阅读位置保存在本机。", color = wood, fontSize = 16.sp)
-        } else {
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFFAEE)).padding(24.dp)) {
-                    Text("林间来信", color = wood, fontSize = 15.sp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(pages[page], color = ink, fontSize = font.sp)
+        direction = delta
+        scope.launch {
+            try {
+                turn.animateTo(1f, tween(420))
+                page = target
+                prefs.edit().putInt(progressKey, target).apply()
+            } finally {
+                direction = 0
+                turn.snapTo(0f)
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(paper).padding(24.dp)
+            .onPreviewKeyEvent {
+                if (selected == null || it.type != KeyEventType.KeyUp) false
+                else when (it.key) {
+                    Key.DirectionLeft, Key.PageUp -> { move(-1); true }
+                    Key.DirectionRight, Key.PageDown -> { move(1); true }
+                    else -> false
                 }
-                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFFAEE)).padding(24.dp)) {
-                    Text("${page + 1} / ${pages.size}", color = wood, fontSize = 15.sp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(if (page < pages.lastIndex) pages[page + 1] else "感谢阅读。", color = ink, fontSize = font.sp)
+            }.focusable(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(if (selected == null) "灯下书房" else title, color = ink, fontSize = 28.sp, maxLines = 1)
+        if (selected == null) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (spatial) LibraryScene(Modifier.weight(1f).fillMaxHeight(), hasLocal = imported != null, onBook = { selected = it })
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!spatial) Action("进入空间书房") { scope.launch { context.openStage("reading-room") } }
+                    Action("林间来信 · 原创短篇") { selected = false }
+                    imported?.let { Action("继续阅读 · ${it.title}") { selected = true } }
+                    Action("打开本地 TXT / EPUB") { launchReadingActivity(context, "local") }
+                    Action("微信读书官方网页 · 三体全集") { launchReadingActivity(context, "web") }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Action("书架") { opened = false }
-                Action("上一页") { move(page - 2) }
-                Action("下一页") { move(page + 2) }
+        } else {
+            Text("${page + 1}–${minOf(page + 2, bookPages.size)} / ${bookPages.size}", color = wood, fontSize = 16.sp)
+            if (spatial) {
+                SpatialBook(
+                    title, bookPages, page, font, direction, turn.value,
+                    Modifier.weight(1f).fillMaxWidth(), onTurn = ::move,
+                )
+            } else {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(2) { offset ->
+                        key(page + offset) {
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFFFFAEE)).verticalScroll(rememberScrollState()).padding(20.dp)
+                            ) {
+                                Text(bookPages.getOrNull(page + offset).orEmpty(), color = ink, fontSize = font.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("书架") { if (direction == 0) selected = null }
+                if (page > 0) Action("上一页") { move(-1) }
+                if (page + 2 < bookPages.size) Action("下一页") { move(1) }
                 Action("A−") { font = (font - 1).coerceAtLeast(17); prefs.edit().putInt("font", font).apply() }
                 Action("A+") { font = (font + 1).coerceAtMost(29); prefs.edit().putInt("font", font).apply() }
             }
@@ -94,12 +153,19 @@ private fun Reader() {
     }
 }
 
-@Composable
-private fun Action(label: String, onClick: () -> Unit) {
-    Text(label, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(wood).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontSize = 16.sp)
+private fun launchReadingActivity(context: android.content.Context, mode: String) {
+    context.startActivity(
+        Intent(context, ReadingActivity::class.java).putExtra("mode", mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
 }
 
-
-
-
-
+@Composable
+private fun Action(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(wood).clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        color = Color.White,
+        fontSize = 16.sp,
+    )
+}

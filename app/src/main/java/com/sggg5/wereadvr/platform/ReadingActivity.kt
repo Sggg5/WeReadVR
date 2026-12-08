@@ -12,13 +12,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.provider.OpenableColumns
 import android.widget.TextView
 import android.widget.Toast
 import com.sggg5.wereadvr.content.EpubSource
 import com.sggg5.wereadvr.content.TextPaginator
 import com.sggg5.wereadvr.content.TxtSource
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.MutableStateFlow
+
+internal data class ImportedBook(val id: String, val title: String, val pages: List<String>)
+
+internal val importedBook = MutableStateFlow<ImportedBook?>(null)
 
 /** Android planar fallback. The official reader owns login, entitlement and pagination. */
 class ReadingActivity : Activity() {
@@ -41,7 +46,13 @@ class ReadingActivity : Activity() {
         bar.addView(button("下一页") { sendPageKey(KeyEvent.KEYCODE_DPAD_RIGHT) })
         bar.addView(button("浏览器打开") { openExternal(Uri.parse(official)) })
         body.addView(bar)
-        web = WebView(this).also { view ->
+        val reader = try {
+            WebView(this)
+        } catch (_: RuntimeException) {
+            body.addView(TextView(this).apply { text = "此设备无法启动 WebView，请在系统浏览器打开。" })
+            return
+        }
+        web = reader.also { view ->
             view.settings.javaScriptEnabled = true
             view.settings.domStorageEnabled = true
             view.settings.allowFileAccess = false
@@ -53,7 +64,8 @@ class ReadingActivity : Activity() {
                 override fun shouldOverrideUrlLoading(v: WebView, request: android.webkit.WebResourceRequest): Boolean {
                     val uri = request.url
                     if (uri.scheme == "https" && (uri.host == "weread.qq.com" || uri.host?.endsWith(".weread.qq.com") == true)) return false
-                    if (uri.scheme == "https") openExternal(uri)
+                    if (!request.isForMainFrame) return uri.scheme != "https"
+                    if (uri.scheme == "https" && request.hasGesture()) openExternal(uri)
                     return true
                 }
             }
@@ -87,32 +99,31 @@ class ReadingActivity : Activity() {
                 val buffered = stream.buffered(); buffered.mark(4)
                 val zip = buffered.read() == 0x50 && buffered.read() == 0x4b; buffered.reset()
                 val text = if (zip) EpubSource(buffered).read() else TxtSource(buffered).read()
-                val pages = TextPaginator(text).pages
-                runOnUiThread { if (active) showPages(uri, pages) }
+                require(text.isNotBlank()) { "文件没有可读文字" }
+                val title = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                } ?: "本地书籍"
+                val book = ImportedBook(uri.toString(), title, TextPaginator(text, 180).pages)
+                runOnUiThread {
+                    if (active) {
+                        importedBook.value = book
+                        finish()
+                    }
+                }
             } catch (e: Exception) {
                 runOnUiThread { if (active) { Toast.makeText(this, "无法打开：${e.message}", Toast.LENGTH_LONG).show(); finish() } }
             }
         }
     }
-    private fun showPages(uri: Uri, pages: List<String>) {
-        body.removeAllViews()
-        val prefs = getSharedPreferences("local_reader", MODE_PRIVATE)
-        val key = "page_" + android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()), android.util.Base64.NO_WRAP)
-        var index = prefs.getInt(key, 0).coerceIn(0, pages.lastIndex)
-        val info = TextView(this).apply { textSize = 18f; setPadding(24, 12, 24, 12) }
-        val text = TextView(this).apply { textSize = 22f; setTextColor(0xff34271f.toInt()); setPadding(32, 24, 32, 24) }
-        val controls = LinearLayout(this)
-        fun render() { info.text = "本地文件 · ${index + 1} / ${pages.size}"; text.text = pages[index]; prefs.edit().putInt(key, index).apply() }
-        controls.addView(button("返回") { finish() })
-        controls.addView(button("上一页") { index = (index - 1).coerceAtLeast(0); render() })
-        controls.addView(button("下一页") { index = (index + 1).coerceAtMost(pages.lastIndex); render() })
-        body.setBackgroundColor(0xfff5ebd7.toInt()); body.addView(controls); body.addView(info)
-        val scroll = ScrollView(this).apply { addView(text) }
-        body.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); render()
-    }
     override fun onDestroy() {
-        active = false; worker.shutdownNow(); web?.let { CookieManager.getInstance().flush(); it.destroy() }; web = null
+        active = false
+        worker.shutdownNow()
+        web?.let {
+            CookieManager.getInstance().flush()
+            body.removeView(it)
+            it.destroy()
+        }
+        web = null
         super.onDestroy()
     }
 }
-

@@ -14,8 +14,10 @@ class EpubSource(private val input: InputStream) : TextSource {
     override fun read(): String {
         val entries = mutableMapOf<String, ByteArray>(); var total = 0
         ZipInputStream(input).use { zip ->
+            var count = 0
             while (true) {
                 val e = zip.nextEntry ?: break
+                require(++count <= 4096) { "EPUB 包含过多文件" }
                 if (!e.isDirectory) {
                     val data = limited(zip, 10000000); total += data.size
                     require(total <= 30000000) { "EPUB 超过大小限制" }
@@ -75,8 +77,22 @@ private fun limited(input: InputStream, limit: Int): ByteArray {
 class TextPaginator(text: String, pageCodePoints: Int = 350) {
     val pages: List<String>
     init {
-        require(pageCodePoints > 0); val result = mutableListOf<String>(); var pos = 0
-        while (pos < text.length) { val n = minOf(pageCodePoints, text.codePointCount(pos, text.length)); val end = text.offsetByCodePoints(pos, n); result.add(text.substring(pos, end)); pos = end }
+        require(pageCodePoints > 0)
+        val result = mutableListOf<String>()
+        var start = 0
+        while (start < text.length) {
+            var end = start
+            var characters = 0
+            var lineBreaks = 0
+            while (end < text.length && characters < pageCodePoints && lineBreaks < 10) {
+                val codePoint = text.codePointAt(end)
+                end += Character.charCount(codePoint)
+                characters++
+                if (codePoint == 10) lineBreaks++
+            }
+            result.add(text.substring(start, end))
+            start = end
+        }
         pages = result.ifEmpty { listOf("") }
     }
 }

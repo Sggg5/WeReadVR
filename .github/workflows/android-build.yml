@@ -2,7 +2,7 @@ name: Android Spatial build
 
 on:
   push:
-    branches: [main]
+    branches: [main, prototype/spatial-reader-wip]
   pull_request:
   workflow_dispatch:
 
