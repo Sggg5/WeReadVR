@@ -35,9 +35,9 @@ import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.WindowContainerScope
 import kotlinx.coroutines.launch
 
-private val ink = Color(0xFF34271F)
-private val paper = Color(0xFFF5EBD7)
-private val wood = Color(0xFF684632)
+private val ink = Color(0xFFF3E9D5)
+private val paper = Color(0xFF192D27)
+private val wood = Color(0xFF304B40)
 
 // Original short story written for this prototype; no third-party book content is bundled.
 private val pages = listOf(
@@ -81,7 +81,9 @@ private fun WindowContainerScope.DesktopLibrary() {
     }
     var font by remember { mutableIntStateOf(prefs.getInt("font", 21).coerceIn(17, 29)) }
     val turn = remember { Animatable(0f) }
-    val fraction = turn.value
+    var handFraction by remember { mutableFloatStateOf(0f) }
+    var handTurning by remember { mutableStateOf(false) }
+    val fraction = if (handTurning) handFraction else turn.value
     var direction by remember { mutableIntStateOf(0) }
     val scene = remember { LibraryGeometry() }
     val book = remember { BookMesh() }
@@ -98,29 +100,55 @@ private fun WindowContainerScope.DesktopLibrary() {
         prefs.edit().putInt("font", font).apply()
     }
 
-    fun move(delta: Int) {
-        val target = page + delta * 2
-        if (direction != 0 || target !in bookPages.indices) return
-        direction = delta
+    fun canTurn(delta: Int) = selected != null && page + delta * 2 in bookPages.indices
+
+    fun settleTurn(commit: Boolean, from: Float) {
+        val target = page + direction * 2
         scope.launch {
             try {
-                turn.animateTo(1f, tween(420))
-                page = target
-                prefs.edit().putInt(progressKey, target).apply()
+                turn.snapTo(from)
+                handTurning = false
+                turn.animateTo(if (commit) 1f else 0f, tween(240))
+                if (commit) {
+                    page = target
+                    prefs.edit().putInt(progressKey, target).apply()
+                }
             } finally {
-                turn.snapTo(0f)
                 direction = 0
+                handTurning = false
+                handFraction = 0f
+                turn.snapTo(0f)
             }
         }
     }
 
-    val openShelfBook = rememberUpdatedState<(Entity) -> Unit> { entity ->
+    fun move(delta: Int) {
+        if (direction != 0 || !canTurn(delta)) return
+        direction = delta
+        settleTurn(commit = true, from = 0f)
+    }
+
+    val openShelfBook = rememberUpdatedState<(Entity, Vector3?) -> Unit> { entity, position ->
         scene.resetBook(entity)
         if (direction == 0) {
+            if (position == null) book.placeAt() else book.placeAt(position)
             selected = imported != null && scene.isLocalBook(entity)
         }
     }
-    val turnPage = rememberUpdatedState<(Int) -> Unit> { if (selected != null) move(it) }
+    val turnPage = rememberUpdatedState<(Int) -> Unit> { move(it) }
+    val dragPage = rememberUpdatedState<(Int, Float) -> Boolean> { delta, dx ->
+        if (direction == 0 && canTurn(delta)) {
+            handTurning = true
+            direction = delta
+        }
+        if (handTurning && direction == delta) {
+            handFraction = (handFraction - delta * dx / 0.245f).coerceIn(0f, 1f)
+            true
+        } else false
+    }
+    val releasePage = rememberUpdatedState<(Boolean) -> Unit> { cancelled ->
+        if (handTurning) settleTurn(!cancelled && handFraction >= 0.48f, handFraction)
+    }
     fun dp(metres: Float) = converter.lengthToDp(metres, LengthUnit.Meters)
 
     SpatialView(
@@ -130,30 +158,53 @@ private fun WindowContainerScope.DesktopLibrary() {
                 detectSpatialTapGesture(context, TargetEntity.any { scene.isBook(it) || book.isPage(it) }) { tap ->
                     val target = tap.targetEntity ?: return@detectSpatialTapGesture
                     if (book.isPage(target)) turnPage.value(book.directionFor(target))
-                    else openShelfBook.value(target)
+                    else openShelfBook.value(target, null)
                 }
             }
-            .pointerInput(scene, density, converter) {
-                var held: Entity? = null
-                detectSpatialDragGesture(
-                    context,
-                    targetedToEntity = TargetEntity.any(scene::isBook),
-                    onDragEnd = {
-                        held?.let {
-                            if (scene.isOverDesk(it)) openShelfBook.value(it) else scene.resetBook(it)
-                        }
-                        held = null
-                    },
-                    onDragCancel = {
-                        held?.let(scene::resetBook)
-                        held = null
-                    },
-                ) { drag ->
-                    val target = drag.targetEntity ?: return@detectSpatialDragGesture
-                    held = target
+            .pointerInput(book, density, converter) {
+                detectSpatialDragGesture(context, targetedToEntity = TargetEntity.hit(book.spineHit)) { drag ->
                     fun metres(px: Float) = with(density) { converter.dpToLength(px.toDp(), LengthUnit.Meters) }
                     val delta = drag.dragAmount
-                    scene.dragBook(target, Vector3(metres(delta.x), metres(-delta.y), metres(delta.z)))
+                    book.carry(Vector3(metres(delta.x), metres(-delta.y), metres(delta.z)))
+                }
+            }
+            .pointerInput(scene, book, density, converter) {
+                var held: Entity? = null
+                fun release(cancelled: Boolean) {
+                    val target = held
+                    held = null
+                    when {
+                        target == null -> Unit
+                        scene.isBook(target) -> {
+                            val position = scene.positionOf(target)
+                            if (cancelled || position == null) scene.resetBook(target)
+                            else openShelfBook.value(target, position)
+                        }
+                        book.isPage(target) -> releasePage.value(cancelled)
+                    }
+                }
+                detectSpatialDragGesture(
+                    context,
+                    targetedToEntity = TargetEntity.any {
+                        scene.isBook(it) || book.isPage(it)
+                    },
+                    onDragEnd = { release(false) },
+                    onDragCancel = { release(true) },
+                ) { drag ->
+                    val target = held ?: drag.targetEntity ?: return@detectSpatialDragGesture
+                    fun metres(px: Float) = with(density) { converter.dpToLength(px.toDp(), LengthUnit.Meters) }
+                    val delta = drag.dragAmount
+                    val movement = Vector3(metres(delta.x), metres(-delta.y), metres(delta.z))
+                    when {
+                        scene.isBook(target) -> {
+                            held = target
+                            scene.dragBook(target, movement)
+                        }
+
+                        book.isPage(target) -> {
+                            if (dragPage.value(book.directionFor(target), movement.x)) held = target
+                        }
+                    }
                 }
             },
         initial = { content, _ ->
@@ -172,19 +223,19 @@ private fun WindowContainerScope.DesktopLibrary() {
         attachments = {
             AttachmentPanel("library-controls", alignment = AttachmentPanelComponent.Alignment.CENTER) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(18.dp)).background(paper).padding(8.dp),
+                    Modifier.clip(RoundedCornerShape(18.dp)).background(paper).padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     if (selected == null) {
-                        Action("林间来信") { selected = false }
-                        imported?.let { Action("上一本本地书") { selected = true } }
+                        Action("林间来信") { book.placeAt(); selected = false }
+                        imported?.let { Action("本地书") { book.placeAt(); selected = true } }
                         Action("导入 TXT / EPUB") { launchReadingActivity(context, "local") }
                         Action("微信读书网页") { launchReadingActivity(context, "web") }
                     } else {
                         Action("收起书本") { if (direction == 0) selected = null }
                         if (page > 0) Action("‹") { move(-1) }
-                        Text("${page + 1}–${minOf(page + 2, bookPages.size)} / ${bookPages.size}", color = ink, fontSize = 14.sp)
+                        Text("${page + 1}–${minOf(page + 2, bookPages.size)} / ${bookPages.size}", color = Color(0xFFE4BC7B), fontSize = 14.sp)
                         if (page + 2 < bookPages.size) Action("›") { move(1) }
                         Action("A−") { changeFont(-1) }
                         Action("A+") { changeFont(1) }
@@ -207,7 +258,7 @@ private fun Action(label: String, onClick: () -> Unit) {
         label,
         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(wood).clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        color = Color.White,
-        fontSize = 16.sp,
+        color = ink,
+        fontSize = 14.sp,
     )
 }
